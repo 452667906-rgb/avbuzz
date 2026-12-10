@@ -39,8 +39,10 @@ const todayJST = new Intl.DateTimeFormat('en-CA', {
 }).format(new Date());
 
 let newCount = 0;
+let releaseCount = 0;
 let failed = 0;
 const releaseCandidates = new Map();
+
 function isCompilation(work) {
   const title = (work.title || '').normalize('NFKC');
 
@@ -116,6 +118,7 @@ for (const actress of actresses) {
   try {
     const result = await fetchByActress(actress.id, 100);
     const works = result.contents || [];
+
     for (const work of works) {
       if (isCompilation(work)) {
         const keyword = (work.title || '')
@@ -135,7 +138,10 @@ for (const actress of actresses) {
 
     const newWorks = isNewActress
       ? []
-      : works.filter(work => !oldIds.has(work.id));
+      : works.filter(work =>
+          !oldIds.has(work.id) &&
+          !isCompilation(work)
+        );
 
     for (const work of newWorks.reverse()) {
       await notify(actress, work);
@@ -149,6 +155,8 @@ for (const actress of actresses) {
     ];
 
     for (const work of works) {
+      if (isCompilation(work)) continue;
+
       const date = getReleaseDate(work);
       if (!date) continue;
 
@@ -218,7 +226,6 @@ if (failed === 0) {
         return `${index + 1}. **${work.actresses.join('、')}**\n[${title}](${workUrl(work.id)})\n配信日期：${work.date}`;
       });
 
-      // Discord embeds have a 4096-character description limit.
       const chunks = [];
       let chunk = '';
 
@@ -232,7 +239,6 @@ if (failed === 0) {
 
       if (chunk) chunks.push(chunk);
 
-      // All chunks are embeds within one Discord message, up to 10 embeds.
       if (chunks.length > 10) {
         throw new Error('Too many release items for one Discord message');
       }
@@ -247,6 +253,8 @@ if (failed === 0) {
         }))
       });
 
+      releaseCount = dueWorks.length;
+
       for (const work of dueWorks) {
         notifiedReleases.add(work.id);
       }
@@ -259,6 +267,25 @@ if (failed === 0) {
     releaseRecords.lastCheckedDate = todayJST;
   }
 
+  // Daily completion notification.
+  if (releaseRecords.lastCompletionDate !== todayJST) {
+    if (!firstReleaseRun && newCount === 0 && releaseCount === 0) {
+      await sendDiscord({
+        embeds: [{
+          title: `每日监控完成｜${todayJST}`,
+          description:
+            '今日暂无新内容。\n' +
+            '全部检测成功。',
+          color: 0x57F287
+        }]
+      });
+
+      console.log('Daily completion notification sent.');
+    }
+
+    releaseRecords.lastCompletionDate = todayJST;
+  }
+
   releaseRecords.notifiedIds = [...notifiedReleases];
 
   await fs.writeFile(
@@ -267,7 +294,9 @@ if (failed === 0) {
   );
 }
 
-console.log(`Finished. Notifications: ${newCount}; failures: ${failed}`);
+console.log(
+  `Finished. Notifications: ${newCount}; Releases: ${releaseCount}; Failures: ${failed}`
+);
 
 if (failed > 0) {
   process.exitCode = 1;
